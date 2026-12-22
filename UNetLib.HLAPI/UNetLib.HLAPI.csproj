@@ -9,4 +9,8 @@
         <NoWarn>$(NoWarn);1591</NoWarn>
     </PropertyGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="UNetLib" />
+    </ItemGroup>
+
 </Project>
