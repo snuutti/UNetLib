@@ -19,7 +19,7 @@ public enum QosType
     /// </summary>
     Reliable,
     /// <summary>
-    /// Each message is guaranteed to be delivered, also allowing fragmented messages with up to 32 fragments per message.
+    /// Reliable delivery with fragmentation. UNetLib sends up to 128 fragments per message.
     /// </summary>
     ReliableFragmented,
     /// <summary>
