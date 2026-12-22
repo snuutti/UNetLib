@@ -1,4 +1,7 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Net;
+using System.Net.Sockets;
 using UNetLib.Channel;
 using UNetLib.HLAPI;
 using UNetLib.HLAPI.Messages;
@@ -10,12 +13,6 @@ namespace UNetLib;
 
 public class UNetClient
 {
-    private readonly UNetServer _server;
-
-    private readonly IPEndPoint _remoteEndPoint;
-
-    private readonly ushort _connectionId;
-
     private readonly ushort _remoteConnectionId;
 
     private readonly ushort _sessionId;
@@ -28,32 +25,59 @@ public class UNetClient
 
     private readonly Dictionary<ushort, (byte channelId, byte[] data)> _pendingReliableMessages = new();
 
-    private ushort _nextPacketId;
-
     private ushort _nextMessageId = 1;
 
-    private DateTime _lastPingTime;
+    private bool _initialized;
+    private long? _lastHandshakeSend;
+    private long _lastHandshakeUpdate;
 
+    private long _lastReceiveTime;
+    private long _latestPacketOrdinal = long.MinValue;
+    private int _receiveDepth;
+
+    private ushort _nextPacketId;
+
+    public IPEndPoint RemoteEndPoint { get; }
+    public ushort ConnectionId { get; }
     public ConnectionState State { get; internal set; }
 
-    public IPEndPoint RemoteEndPoint => _remoteEndPoint;
+    internal UNetServer Server { get; }
 
-    public ushort ConnectionId => _connectionId;
+    internal ConnectionConfig Config
+    {
+        get { return Server.Config; }
+    }
 
-    internal PacketAcks PacketAcks => _packetAcks;
+    internal IUNetEventListener EventListener
+    {
+        get { return Server.EventListener; }
+    }
 
-    internal ConnectionConfig Config => _server.Config;
+    internal ushort RemoteSessionId { get; }
+    internal ConnectionRequest? PendingReconnect { get; set; }
 
-    internal IUNetEventListener EventListener => _server.EventListener;
+    internal long LastQueuedPosition { get; set; }
+    internal long ExpiryCheckAfter { get; set; }
+
+    internal bool CanReceiveData
+    {
+        get { return State == ConnectionState.Connected && _initialized; }
+    }
+
+    internal PacketAcks PacketAcks
+    {
+        get { return _packetAcks; }
+    }
 
     public UNetClient(UNetServer server, IPEndPoint remoteEndPoint, ushort connectionId, ushort remoteConnectionId,
         ushort sessionId, ushort remoteSessionId)
     {
-        _server = server;
-        _remoteEndPoint = remoteEndPoint;
-        _connectionId = connectionId;
+        Server = server;
+        RemoteEndPoint = remoteEndPoint;
+        ConnectionId = connectionId;
         _remoteConnectionId = remoteConnectionId;
         _sessionId = sessionId;
+        RemoteSessionId = remoteSessionId;
         _pingSessionId = ConnectionUtils.CalculateRemoteSessionId(remoteSessionId);
         _channels = new BaseChannel[Config.Channels.Count];
 
@@ -75,31 +99,201 @@ public class UNetClient
 
         _packetAcks = new PacketAcks(Config.IsAcksLong);
 
-        _lastPingTime = DateTime.UtcNow;
+        _lastReceiveTime = Environment.TickCount64;
     }
 
     internal void Update()
     {
-        var now = DateTime.UtcNow;
-        var elapsed = (now - _lastPingTime).TotalMilliseconds;
+        UpdateAt(Environment.TickCount64);
+    }
 
-        if (elapsed >= Config.DisconnectTimeout)
+    internal bool HasTimedOut(long now)
+    {
+        return _receiveDepth == 0 && now - _lastReceiveTime >= Config.DisconnectTimeout;
+    }
+
+    internal void UpdateAt(
+        long now,
+        long updateId = 0,
+        bool receiving = false,
+        bool allowDisconnect = true)
+    {
+        if (State == ConnectionState.Disconnected)
         {
-            Disconnect(DisconnectPacket.DisconnectReason.Timeout);
+            return;
         }
+
+        // Wall-clock corrections must not age a live connection.
+        if (HasTimedOut(now))
+        {
+            // While the server is draining UDP, a fresh ping or ACK can still be queued.
+            if (allowDisconnect &&
+                (!receiving || ExpiryCheckAfter <= Server.DequeuedBytes))
+            {
+                Server.Expire(this);
+            }
+
+            return;
+        }
+
+        RetryHandshake(now, updateId);
+    }
+
+    private void RetryHandshake(long now, long updateId)
+    {
+        if (State != ConnectionState.Handshake ||
+            _lastHandshakeSend is not long sent)
+        {
+            return;
+        }
+
+        var delay = Math.Max(1L, Math.Min(Config.ResendTimeout, Config.DisconnectTimeout / 2));
+
+        if (now - sent < delay)
+        {
+            return;
+        }
+
+        // A zero timeout allows one retry per server update.
+        if (Config.ResendTimeout == 0 &&
+            updateId != 0 &&
+            _lastHandshakeUpdate >= updateId)
+        {
+            return;
+        }
+
+        _lastHandshakeUpdate = updateId;
+        SendHandshake();
+    }
+
+    internal void SendHandshake()
+    {
+        _lastHandshakeSend = Environment.TickCount64;
+
+        try
+        {
+            SendPing();
+        }
+        catch (SocketException ex)
+        {
+            Console.WriteLine($"Handshake to {RemoteEndPoint} failed: {ex.SocketErrorCode}");
+        }
+    }
+
+    internal bool MatchesPeer(SystemPacket packet)
+    {
+        return packet.SessionId == RemoteSessionId && packet.LocalConnectionId == _remoteConnectionId;
+    }
+
+    internal bool MatchesConnection(SystemPacket packet)
+    {
+        return MatchesPeer(packet) &&
+            packet.RemoteConnectionId == ConnectionId &&
+            (packet is not PingPacket ping ||
+             ping.RemoteSessionId == ConnectionUtils.CalculateRemoteSessionId(_sessionId));
     }
 
     internal void ProcessPing(PingPacket incomingPing)
     {
         if (State == ConnectionState.Handshake)
         {
-            State = ConnectionState.Connected;
-            EventListener.OnClientConnected(this);
+            InitializeConnection();
         }
 
-        _lastPingTime = DateTime.UtcNow;
+        if (!CanReceiveData)
+        {
+            return;
+        }
 
+        RecordReceive(PacketOrdinal(incomingPing.PacketId));
         SendPing(incomingPing);
+    }
+
+    private void InitializeConnection()
+    {
+        // Preserve Connected inside the callback, but do not acknowledge
+        // data from a nested Update until initialization succeeds.
+        State = ConnectionState.Connected;
+        _receiveDepth++;
+
+        try
+        {
+            EventListener.OnClientConnected(this);
+            _initialized = true;
+        }
+        catch
+        {
+            Disconnect(DisconnectPacket.DisconnectReason.WrongOperation);
+            throw;
+        }
+        finally
+        {
+            _receiveDepth--;
+        }
+    }
+
+    // Unity shares a wrapping packet counter across pings and all channels.
+    // Track it even when a particular sequenced channel is idle for a full wrap.
+    private long PacketOrdinal(ushort id)
+    {
+        var latest = Volatile.Read(ref _latestPacketOrdinal);
+        if (latest == long.MinValue)
+        {
+            return id;
+        }
+
+        return latest + unchecked((short)(id - latest));
+    }
+
+    private void RecordReceive(long ordinal)
+    {
+        // Duplicates and delayed packets do not extend an idle session.
+        if (ordinal <= _latestPacketOrdinal)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _latestPacketOrdinal, ordinal);
+        _lastReceiveTime = Environment.TickCount64;
+
+        PendingReconnect = null;
+        ExpiryCheckAfter = 0;
+    }
+
+    internal void ReceiveDatagram(byte[] buffer)
+    {
+        var reader = new LLNetworkReader(buffer) { Position = 2 };
+        var id = reader.ReadUInt16();
+
+        if (reader.ReadUInt16() != RemoteSessionId)
+        {
+            return;
+        }
+
+        var anchor = reader.ReadUInt16();
+        var mask = new uint[1];
+        if (Config.IsAcksLong)
+        {
+            mask = new uint[2];
+        }
+
+        for (var i = 0; i < mask.Length; i++)
+        {
+            mask[i] = reader.ReadUInt32();
+        }
+
+        ProcessAcks(anchor, mask);
+        _receiveDepth++;
+
+        try
+        {
+            ProcessDataPacket(reader);
+            RecordReceive(PacketOrdinal(id));
+        }
+        finally
+        {
+            _receiveDepth--;
+        }
     }
 
     internal void ProcessDataPacket(LLNetworkReader reader)
@@ -109,7 +303,7 @@ public class UNetClient
             var channelId = reader.ReadByte();
             if (channelId >= _channels.Length)
             {
-                Console.WriteLine($"Invalid channel ID {channelId} from {_remoteEndPoint}!");
+                Console.WriteLine($"Invalid channel ID {channelId} from {RemoteEndPoint}!");
                 return;
             }
 
@@ -174,7 +368,7 @@ public class UNetClient
 
     public void Send(byte[] data)
     {
-        _server.Send(_remoteEndPoint, data);
+        Server.TrySend(this, data);
     }
 
     public void Send(LLNetworkWriter writer)
@@ -209,27 +403,41 @@ public class UNetClient
 
     public void SendByChannel(short type, IMessageBase message, byte channelId)
     {
-        var msgWriter = new NetworkWriter();
-        message.Serialize(msgWriter);
-        SendByChannel(type, msgWriter, channelId);
+        SendMessage(type, MessageSerializer.Serialize(message), channelId);
     }
 
     public void SendByChannel(short type, NetworkWriter networkWriter, byte channelId)
     {
-        var msgBuffer = networkWriter.ToArray();
-        var size = (ushort) msgBuffer.Length;
+        SendMessage(type, networkWriter.ToArray(), channelId);
+    }
 
-        var writer = new NetworkWriter();
-        writer.Write(size);
-        writer.Write(type);
-        writer.Write(msgBuffer);
+    private void SendMessage(short type, byte[] payload, byte channelId)
+    {
+        if (payload.Length > ushort.MaxValue)
+        {
+            throw new SocketException((int)SocketError.MessageSize);
+        }
 
-        SendByChannel(writer.ToArray(), channelId);
+        var buffer = ArrayPool<byte>.Shared.Rent(payload.Length + 4);
+
+        try
+        {
+            var frame = buffer.AsSpan(0, payload.Length + 4);
+            BinaryPrimitives.WriteUInt16LittleEndian(frame, (ushort) payload.Length);
+            BinaryPrimitives.WriteInt16LittleEndian(frame[2..], type);
+
+            payload.CopyTo(frame[4..]);
+            SendByChannel(frame.ToArray(), channelId);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public void Disconnect(DisconnectPacket.DisconnectReason reason = DisconnectPacket.DisconnectReason.Ok)
     {
-        _server.Disconnect(this, reason);
+        Server.Disconnect(this, reason);
     }
 
     private void WritePacketHeader(LLNetworkWriter writer)
@@ -277,19 +485,18 @@ public class UNetClient
             RequestType = SystemPacket.SystemRequestType.Ping,
             PacketId = NextPacketId(),
             SessionId = _sessionId,
-            LocalConnectionId = _connectionId,
+            LocalConnectionId = ConnectionId,
             RemoteConnectionId = _remoteConnectionId,
             SentPingTime = (uint) Environment.TickCount,
             AckPingTime = incomingPing?.SentPingTime ?? 0,
-            LocalTimeCorrection = 0,// TODO
-            IntDropRate = 0,// TODO
-            ExtDropRate = 0,// TODO
+
+            // No local clock correction or drop-rate estimates are available.
+            LocalTimeCorrection = 0,
+            IntDropRate = 0,
+            ExtDropRate = 0,
             RemoteSessionId = _pingSessionId
         };
-
-        var writer = new LLNetworkWriter();
-        packet.Serialize(writer);
-        Send(writer);
+        SendSystemPacket(packet);
     }
 
     internal void SendDisconnect(DisconnectPacket.DisconnectReason reason = DisconnectPacket.DisconnectReason.Ok)
@@ -300,15 +507,17 @@ public class UNetClient
             RequestType = SystemPacket.SystemRequestType.Disconnect,
             PacketId = 0,
             SessionId = _sessionId,
-            LocalConnectionId = _connectionId,
+            LocalConnectionId = ConnectionId,
             RemoteConnectionId = _remoteConnectionId,
             LibVersion = 16777472,
             Reason = reason
         };
+        SendSystemPacket(packet);
+    }
 
-        var writer = new LLNetworkWriter();
-        packet.Serialize(writer);
-        Send(writer);
+    private void SendSystemPacket(SystemPacket packet)
+    {
+        Send(MessageSerializer.Serialize(packet));
     }
 
     public enum ConnectionState
