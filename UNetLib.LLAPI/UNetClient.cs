@@ -56,7 +56,7 @@ public class UNetClient
 
         for (byte i = 0; i < _channels.Length; i++)
         {
-            var qosType = Config.GetChannelType(i);
+            var qosType = Config.GetChannel(i);
             _channels[i] = qosType switch
             {
                 QosType.Unreliable => new UnreliableChannel(this, i),

@@ -1,5 +1,4 @@
 ﻿using NetworkStarterSample;
-using UNetLib;
 using UNetLib.LLAPI;
 
 var config = new ConnectionConfig

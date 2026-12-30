@@ -146,7 +146,7 @@ public sealed class UdpSession : IDisposable
                 return;
             }
 
-            var qosType = _connectionConfig.GetChannelType(channelId);
+            var qosType = _connectionConfig.GetChannel(channelId);
             var length = reader.ReadUInt16();
 
             var headerLength = 3;
