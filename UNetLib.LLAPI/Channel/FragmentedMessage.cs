@@ -1,4 +1,4 @@
-namespace UNetLib.Channel;
+namespace UNetLib.LLAPI.Channel;
 
 internal class FragmentedMessage
 {

@@ -9,4 +9,8 @@
         <NoWarn>$(NoWarn);1591</NoWarn>
     </PropertyGroup>
 
+    <ItemGroup>
+        <ProjectReference Include="..\UNetLib.LLAPI\UNetLib.LLAPI.csproj" />
+    </ItemGroup>
+
 </Project>

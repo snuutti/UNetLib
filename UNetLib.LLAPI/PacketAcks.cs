@@ -1,4 +1,4 @@
-namespace UNetLib;
+namespace UNetLib.LLAPI;
 
 internal class PacketAcks
 {

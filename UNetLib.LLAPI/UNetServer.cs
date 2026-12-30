@@ -1,10 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
-using UNetLib.LLAPI;
 using UNetLib.LLAPI.Packet;
 
-namespace UNetLib;
+namespace UNetLib.LLAPI;
 
 public class UNetServer
 {

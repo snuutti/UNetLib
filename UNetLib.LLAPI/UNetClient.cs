@@ -1,12 +1,9 @@
 using System.Net;
-using UNetLib.Channel;
-using UNetLib.HLAPI;
-using UNetLib.HLAPI.Messages;
-using UNetLib.LLAPI;
+using UNetLib.LLAPI.Channel;
 using UNetLib.LLAPI.Packet;
 using UNetLib.LLAPI.Utils;
 
-namespace UNetLib;
+namespace UNetLib.LLAPI;
 
 public class UNetClient
 {
@@ -185,46 +182,6 @@ public class UNetClient
     public void SendByChannel(byte[] data, byte channelId)
     {
         _channels[channelId].Send(data);
-    }
-
-    public void SendReliable(short type, IMessageBase message)
-    {
-        SendByChannel(type, message, Channels.DefaultReliable);
-    }
-
-    public void SendReliable(short type, NetworkWriter networkWriter)
-    {
-        SendByChannel(type, networkWriter, Channels.DefaultReliable);
-    }
-
-    public void SendUnreliable(short type, IMessageBase message)
-    {
-        SendByChannel(type, message, Channels.DefaultUnreliable);
-    }
-
-    public void SendUnreliable(short type, NetworkWriter networkWriter)
-    {
-        SendByChannel(type, networkWriter, Channels.DefaultUnreliable);
-    }
-
-    public void SendByChannel(short type, IMessageBase message, byte channelId)
-    {
-        var msgWriter = new NetworkWriter();
-        message.Serialize(msgWriter);
-        SendByChannel(type, msgWriter, channelId);
-    }
-
-    public void SendByChannel(short type, NetworkWriter networkWriter, byte channelId)
-    {
-        var msgBuffer = networkWriter.ToArray();
-        var size = (ushort) msgBuffer.Length;
-
-        var writer = new NetworkWriter();
-        writer.Write(size);
-        writer.Write(type);
-        writer.Write(msgBuffer);
-
-        SendByChannel(writer.ToArray(), channelId);
     }
 
     public void Disconnect(DisconnectPacket.DisconnectReason reason = DisconnectPacket.DisconnectReason.Ok)

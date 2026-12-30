@@ -1,7 +1,7 @@
 using System.Net;
 using UNetLib.LLAPI.Packet;
 
-namespace UNetLib;
+namespace UNetLib.LLAPI;
 
 /// <summary>
 /// Represents a pending connection request from a remote endpoint.

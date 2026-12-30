@@ -10,7 +10,6 @@
 
     <ItemGroup>
         <ProjectReference Include="..\UNetLib.LLAPI\UNetLib.LLAPI.csproj" />
-        <ProjectReference Include="..\UNetLib\UNetLib.csproj" />
     </ItemGroup>
 
 </Project>

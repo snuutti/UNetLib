@@ -1,6 +1,4 @@
-using UNetLib.LLAPI;
-
-namespace UNetLib.Channel;
+namespace UNetLib.LLAPI.Channel;
 
 internal sealed class UnreliableChannel : BaseChannel
 {
