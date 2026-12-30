@@ -23,4 +23,14 @@ jobs:
       - name: Build
         run: dotnet build --no-restore --configuration Release
       - name: Test
-        run: dotnet test --no-build --verbosity normal --configuration Release
+        run: dotnet test --no-build --verbosity normal --configuration Release --results-directory ./TestResults -- --coverage --coverage-output-format cobertura --report-trx
+      - name: Find coverage reports
+        id: coverage
+        run: |
+          FILES=$(find ./TestResults -name '*.cobertura.xml' | paste -sd,)
+          echo "files=$FILES" >> "$GITHUB_OUTPUT"
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ steps.coverage.outputs.files }}
