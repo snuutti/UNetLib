@@ -61,16 +61,15 @@ public class ReaderWriterTests
     {
         // Arrange
         var writer = new NetworkWriter();
-        const bool originalValue = true;
 
         // Act
-        writer.Write(originalValue);
+        writer.Write(true);
         var buffer = writer.ToArray();
         var reader = new NetworkReader(buffer);
         var readValue = reader.ReadBoolean();
 
         // Assert
-        await Assert.That(readValue).IsEqualTo(originalValue);
+        await Assert.That(readValue).IsTrue();
     }
 
     [Test]
