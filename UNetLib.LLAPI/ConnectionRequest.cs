@@ -19,6 +19,8 @@ public class ConnectionRequest
     /// </summary>
     public IPEndPoint RemoteEndPoint { get; }
 
+    internal ConnectPacket Packet => _connectPacket;
+
     internal ConnectionRequest(UNetServer server, ConnectPacket connectPacket, IPEndPoint remoteEndPoint)
     {
         _server = server;
@@ -37,7 +39,7 @@ public class ConnectionRequest
         }
 
         _isHandled = true;
-        _server.AcceptConnection(RemoteEndPoint, _connectPacket);
+        _server.AcceptConnection(this);
     }
 
     /// <summary>
@@ -52,6 +54,6 @@ public class ConnectionRequest
         }
 
         _isHandled = true;
-        _server.DenyConnection(RemoteEndPoint, _connectPacket, reason);
+        _server.DenyConnection(this, reason);
     }
 }

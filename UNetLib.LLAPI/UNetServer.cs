@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using UNetLib.LLAPI.Packet;
@@ -11,15 +10,11 @@ public class UNetServer
 
     private readonly IUNetEventListener _eventListener;
 
+    private readonly ClientRegistry _clients;
+
     private UdpClient? _udpClient;
 
-    private readonly ConcurrentDictionary<IPEndPoint, UNetClient> _clients = new();
-
-    private readonly ConcurrentQueue<ushort> _connectionIds = new();
-
     private IPEndPoint _remoteEndPoint = new(IPAddress.Any, 0);
-
-    private int _nextConnectionId;
 
     public bool IsRunning { get; private set; }
 
@@ -31,6 +26,7 @@ public class UNetServer
     {
         _config = config;
         _eventListener = eventListener;
+        _clients = new ClientRegistry(this);
     }
 
     public void Start(int port)
@@ -52,6 +48,10 @@ public class UNetServer
         }
 
         _udpClient?.Close();
+        _udpClient = null;
+
+        _clients.Clear();
+
         IsRunning = false;
     }
 
@@ -59,7 +59,7 @@ public class UNetServer
     {
         PollEvents();
 
-        foreach (var client in _clients.Values)
+        foreach (var client in _clients.Clients)
         {
             client.Update();
         }
@@ -127,7 +127,8 @@ public class UNetServer
             return;
         }
 
-        if (!_clients.TryGetValue(remoteEndPoint, out var client))
+        var client = _clients.Get(remoteEndPoint);
+        if (client == null)
         {
             return;
         }
@@ -150,7 +151,8 @@ public class UNetServer
 
     private void HandleDataPacket(LLNetworkReader reader, ushort connectionId, IPEndPoint remoteEndPoint)
     {
-        if (!_clients.TryGetValue(remoteEndPoint, out var client) || client.ConnectionId != connectionId)
+        var client = _clients.Get(remoteEndPoint);
+        if (client == null || client.ConnectionId != connectionId)
         {
             return;
         }
@@ -186,7 +188,7 @@ public class UNetServer
 
     private void HandleConnectRequest(ConnectPacket packet, IPEndPoint remoteEndPoint)
     {
-        if (_clients.ContainsKey(remoteEndPoint))
+        if (_clients.Get(remoteEndPoint) != null)
         {
             return;
         }
@@ -195,44 +197,29 @@ public class UNetServer
         _eventListener.OnConnectionRequest(request);
     }
 
-    internal void AcceptConnection(IPEndPoint remoteEndPoint, ConnectPacket packet)
+    internal void AcceptConnection(ConnectionRequest request)
     {
-        var newConnectionId = GetNextConnectionId();
-        var newSessionId = (ushort) Random.Shared.Next(1, ushort.MaxValue);
-
-        var client = new UNetClient(this, remoteEndPoint, newConnectionId, packet.LocalConnectionId, newSessionId, packet.SessionId);
-        _clients[remoteEndPoint] = client;
-
+        var client = _clients.Add(request);
         client.SendPing();
     }
 
-    internal void DenyConnection(IPEndPoint remoteEndPoint, ConnectPacket packet, DisconnectPacket.DisconnectReason reason)
+    internal void DenyConnection(ConnectionRequest request, DisconnectPacket.DisconnectReason reason)
     {
         var disconnectPacket = new DisconnectPacket
         {
             ConnectionId = 0,
             RequestType = SystemPacket.SystemRequestType.Disconnect,
             PacketId = 0,
-            SessionId = packet.SessionId,
+            SessionId = request.Packet.SessionId,
             LocalConnectionId = 0,
-            RemoteConnectionId = packet.LocalConnectionId,
+            RemoteConnectionId = request.Packet.LocalConnectionId,
             LibVersion = 16777472,
             Reason = reason
         };
 
         var writer = new LLNetworkWriter();
         disconnectPacket.Serialize(writer);
-        Send(remoteEndPoint, writer.ToArray());
-    }
-
-    private ushort GetNextConnectionId()
-    {
-        if (_connectionIds.TryDequeue(out var id))
-        {
-            return id;
-        }
-
-        return (ushort) Interlocked.Increment(ref _nextConnectionId);
+        Send(request.RemoteEndPoint, writer.ToArray());
     }
 
     public void Disconnect(UNetClient client, DisconnectPacket.DisconnectReason reason)
@@ -250,8 +237,7 @@ public class UNetServer
 
         client.State = UNetClient.ConnectionState.Disconnected;
 
-        _clients.TryRemove(client.RemoteEndPoint, out _);
-        _connectionIds.Enqueue(client.ConnectionId);
+        _clients.Remove(client);
         _eventListener.OnClientDisconnected(client, reason);
     }
 
