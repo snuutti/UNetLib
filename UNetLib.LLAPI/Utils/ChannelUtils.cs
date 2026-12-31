@@ -12,4 +12,9 @@ public static class ChannelUtils
     {
         return qosType is QosType.UnreliableSequenced or QosType.ReliableSequenced;
     }
+
+    public static bool IsChannelFragmented(QosType qosType)
+    {
+        return qosType is QosType.ReliableFragmented or QosType.UnreliableFragmented;
+    }
 }
