@@ -19,6 +19,7 @@ public class ObjectSpawnMessage : IMessageBase
 
         if (reader.Length - reader.Position < 16)
         {
+            Rotation = null;
             return;
         }
 

@@ -18,7 +18,8 @@ public static class MsgType
     public const short CRC = 14;
     public const short LocalClientAuthority = 15;
     public const short LocalChildTransform = 16;
-    public const short PeerClientAuthority = 17;
+    public const short Fragment = 17;
+    public const short PeerClientAuthority = 18;
     public const short Connect = 32;
     public const short Disconnect = 33;
     public const short Error = 34;

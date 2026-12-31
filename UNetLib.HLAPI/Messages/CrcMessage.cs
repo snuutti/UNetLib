@@ -6,6 +6,8 @@ public class CrcMessage : IMessageBase
 
     public void Deserialize(NetworkReader reader)
     {
+        Scripts.Clear();
+
         var numScripts = reader.ReadUInt16();
         for (var i = 0; i < numScripts; i++)
         {
