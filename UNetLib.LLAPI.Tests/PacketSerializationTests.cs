@@ -7,8 +7,6 @@ public class PacketSerializationTests
     [Test]
     public async Task ConnectPacket_Serialization_IsSymmetrical()
     {
-        // Arrange
-        var writer = new LLNetworkWriter();
         var originalPacket = new ConnectPacket
         {
             ConnectionId = 42,
@@ -21,19 +19,11 @@ public class PacketSerializationTests
             Crc = 654321
         };
 
-        // Act
-        originalPacket.Serialize(writer);
-        var buffer = writer.ToArray();
-        var reader = new LLNetworkReader(buffer);
-        var deserializedPacket = new ConnectPacket();
-        deserializedPacket.Deserialize(reader);
+        var deserializedPacket = RoundTrip(originalPacket);
 
-        // Assert
         using var _ = Assert.Multiple();
-        await Assert.That(deserializedPacket.ConnectionId).IsEqualTo(originalPacket.ConnectionId);
-        await Assert.That(deserializedPacket.RequestType).IsEqualTo(originalPacket.RequestType);
-        await Assert.That(deserializedPacket.PacketId).IsEqualTo(originalPacket.PacketId);
-        await Assert.That(deserializedPacket.SessionId).IsEqualTo(originalPacket.SessionId);
+        await AssertHeader(originalPacket, deserializedPacket);
+
         await Assert.That(deserializedPacket.LocalConnectionId).IsEqualTo(originalPacket.LocalConnectionId);
         await Assert.That(deserializedPacket.RemoteConnectionId).IsEqualTo(originalPacket.RemoteConnectionId);
         await Assert.That(deserializedPacket.LibVersion).IsEqualTo(originalPacket.LibVersion);
@@ -43,8 +33,6 @@ public class PacketSerializationTests
     [Test]
     public async Task DisconnectPacket_Serialization_IsSymmetrical()
     {
-        // Arrange
-        var writer = new LLNetworkWriter();
         var originalPacket = new DisconnectPacket
         {
             ConnectionId = 42,
@@ -55,19 +43,11 @@ public class PacketSerializationTests
             Reason = DisconnectPacket.DisconnectReason.Timeout
         };
 
-        // Act
-        originalPacket.Serialize(writer);
-        var buffer = writer.ToArray();
-        var reader = new LLNetworkReader(buffer);
-        var deserializedPacket = new DisconnectPacket();
-        deserializedPacket.Deserialize(reader);
+        var deserializedPacket = RoundTrip(originalPacket);
 
-        // Assert
         using var _ = Assert.Multiple();
-        await Assert.That(deserializedPacket.ConnectionId).IsEqualTo(originalPacket.ConnectionId);
-        await Assert.That(deserializedPacket.RequestType).IsEqualTo(originalPacket.RequestType);
-        await Assert.That(deserializedPacket.PacketId).IsEqualTo(originalPacket.PacketId);
-        await Assert.That(deserializedPacket.SessionId).IsEqualTo(originalPacket.SessionId);
+        await AssertHeader(originalPacket, deserializedPacket);
+
         await Assert.That(deserializedPacket.LibVersion).IsEqualTo(originalPacket.LibVersion);
         await Assert.That(deserializedPacket.Reason).IsEqualTo(originalPacket.Reason);
     }
@@ -75,8 +55,6 @@ public class PacketSerializationTests
     [Test]
     public async Task PingPacket_Serialization_IsSymmetrical()
     {
-        // Arrange
-        var writer = new LLNetworkWriter();
         var originalPacket = new PingPacket
         {
             ConnectionId = 42,
@@ -91,24 +69,35 @@ public class PacketSerializationTests
             RemoteSessionId = 300
         };
 
-        // Act
-        originalPacket.Serialize(writer);
-        var buffer = writer.ToArray();
-        var reader = new LLNetworkReader(buffer);
-        var deserializedPacket = new PingPacket();
-        deserializedPacket.Deserialize(reader);
+        var deserializedPacket = RoundTrip(originalPacket);
 
-        // Assert
         using var _ = Assert.Multiple();
-        await Assert.That(deserializedPacket.ConnectionId).IsEqualTo(originalPacket.ConnectionId);
-        await Assert.That(deserializedPacket.RequestType).IsEqualTo(originalPacket.RequestType);
-        await Assert.That(deserializedPacket.PacketId).IsEqualTo(originalPacket.PacketId);
-        await Assert.That(deserializedPacket.SessionId).IsEqualTo(originalPacket.SessionId);
+        await AssertHeader(originalPacket, deserializedPacket);
+
         await Assert.That(deserializedPacket.SentPingTime).IsEqualTo(originalPacket.SentPingTime);
         await Assert.That(deserializedPacket.AckPingTime).IsEqualTo(originalPacket.AckPingTime);
         await Assert.That(deserializedPacket.LocalTimeCorrection).IsEqualTo(originalPacket.LocalTimeCorrection);
         await Assert.That(deserializedPacket.IntDropRate).IsEqualTo(originalPacket.IntDropRate);
         await Assert.That(deserializedPacket.ExtDropRate).IsEqualTo(originalPacket.ExtDropRate);
         await Assert.That(deserializedPacket.RemoteSessionId).IsEqualTo(originalPacket.RemoteSessionId);
+    }
+
+    private static TPacket RoundTrip<TPacket>(TPacket packet) where TPacket : SystemPacket, new()
+    {
+        var writer = new LLNetworkWriter();
+        packet.Serialize(writer);
+
+        var result = new TPacket();
+        result.Deserialize(new LLNetworkReader(writer.ToArray()));
+
+        return result;
+    }
+
+    private static async Task AssertHeader(SystemPacket expected, SystemPacket actual)
+    {
+        await Assert.That(actual.ConnectionId).IsEqualTo(expected.ConnectionId);
+        await Assert.That(actual.RequestType).IsEqualTo(expected.RequestType);
+        await Assert.That(actual.PacketId).IsEqualTo(expected.PacketId);
+        await Assert.That(actual.SessionId).IsEqualTo(expected.SessionId);
     }
 }
