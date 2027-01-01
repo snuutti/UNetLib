@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using UNetLib.LLAPI.Channel;
 using UNetLib.LLAPI.Packet;
@@ -25,11 +26,17 @@ public class UNetClient
 
     private readonly Dictionary<ushort, (byte channelId, byte[] data)> _pendingReliableMessages = new();
 
+    private readonly Dictionary<uint, long> _pendingPingTimes = new();
+
     private ushort _nextPacketId;
 
     private ushort _nextMessageId = 1;
 
     private DateTime _lastPingTime;
+
+    private DateTime _lastPingSentTime;
+
+    private uint _currentRtt;
 
     public ConnectionState State { get; internal set; }
 
@@ -73,6 +80,7 @@ public class UNetClient
         _packetAcks = new PacketAcks(Config.IsAcksLong);
 
         _lastPingTime = DateTime.UtcNow;
+        _lastPingSentTime = _lastPingTime;
     }
 
     internal void Update()
@@ -83,6 +91,12 @@ public class UNetClient
         if (elapsed >= Config.DisconnectTimeout)
         {
             Disconnect(DisconnectPacket.DisconnectReason.Timeout);
+            return;
+        }
+
+        if ((now - _lastPingSentTime).TotalMilliseconds >= Config.PingTimeout)
+        {
+            SendPing();
         }
     }
 
@@ -96,7 +110,17 @@ public class UNetClient
 
         _lastPingTime = DateTime.UtcNow;
 
+        if (_pendingPingTimes.Remove(incomingPing.AckPingTime, out var sentTimestamp))
+        {
+            _currentRtt = (uint) Stopwatch.GetElapsedTime(sentTimestamp).TotalMilliseconds;
+        }
+
         SendPing(incomingPing);
+    }
+
+    public uint GetCurrentRtt()
+    {
+        return _currentRtt;
     }
 
     internal void ProcessDataPacket(LLNetworkReader reader)
@@ -246,6 +270,21 @@ public class UNetClient
 
         var writer = new LLNetworkWriter();
         packet.Serialize(writer);
+
+        var sentTimestamp = Stopwatch.GetTimestamp();
+        var expiredPings = _pendingPingTimes
+            .Where(ping => Stopwatch.GetElapsedTime(ping.Value).TotalMilliseconds >= Config.DisconnectTimeout)
+            .Select(ping => ping.Key)
+            .ToArray();
+
+        foreach (var expiredPing in expiredPings)
+        {
+            _pendingPingTimes.Remove(expiredPing);
+        }
+
+        _pendingPingTimes.TryAdd(packet.SentPingTime, sentTimestamp);
+        _lastPingSentTime = DateTime.UtcNow;
+
         Send(writer);
     }
 

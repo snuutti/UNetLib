@@ -11,6 +11,10 @@ public class ConnectionConfig
     /// </summary>
     public uint DisconnectTimeout { get; set; } = 2000;
     /// <summary>
+    /// Timeout in ms between control protocol messages.
+    /// </summary>
+    public uint PingTimeout { get; set; } = 500;
+    /// <summary>
     /// If it is true, connection will use 64 bit mask to acknowledge received reliable messages.
     /// </summary>
     public bool IsAcksLong { get; set; }
