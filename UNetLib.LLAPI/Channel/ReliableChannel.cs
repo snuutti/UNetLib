@@ -28,7 +28,7 @@ internal sealed class ReliableChannel : BaseChannel
     {
         var messageId = Client.NextMessageId();
 
-        var payloadWriter = new LLNetworkWriter();
+        var payloadWriter = Client.GetPayloadWriter();
 
         var length = data.Length + 5;
         payloadWriter.Write((ushort) length);

@@ -69,7 +69,7 @@ internal sealed class ReliableFragmentedChannel : BaseChannel
 
             var messageId = Client.NextMessageId();
 
-            var payloadWriter = new LLNetworkWriter();
+            var payloadWriter = Client.GetPayloadWriter();
 
             var length = fragmentSize + 8;
             payloadWriter.Write((ushort) length);
@@ -86,7 +86,7 @@ internal sealed class ReliableFragmentedChannel : BaseChannel
 
             var payload = payloadWriter.ToArray();
 
-            var packetWriter = new LLNetworkWriter();
+            var packetWriter = Client.GetWriter();
             Client.BuildPacketWithPayload(packetWriter, ChannelId, payload);
             Client.Send(packetWriter);
             Client.StoreReliableMessage(messageId, ChannelId, payload);

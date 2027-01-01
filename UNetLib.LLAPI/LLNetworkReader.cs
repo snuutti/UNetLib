@@ -23,6 +23,20 @@ public class LLNetworkReader
         _reader = new BinaryReader(_stream);
     }
 
+    public LLNetworkReader()
+    {
+        _stream = new MemoryStream();
+        _reader = new BinaryReader(_stream);
+    }
+
+    public void SetBuffer(byte[] buffer)
+    {
+        _stream.Position = 0;
+        _stream.SetLength(0);
+        _stream.Write(buffer, 0, buffer.Length);
+        _stream.Position = 0;
+    }
+
     public byte ReadByte()
     {
         return _reader.ReadByte();

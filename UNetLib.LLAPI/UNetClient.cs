@@ -24,6 +24,10 @@ public class UNetClient
 
     private readonly PacketAcks _packetAcks;
 
+    private readonly LLNetworkWriter _writer = new();
+
+    private readonly LLNetworkWriter _payloadWriter = new();
+
     private readonly PingPacket _pingPacket = new();
 
     private readonly Dictionary<ushort, (byte channelId, byte[] data)> _pendingReliableMessages = new();
@@ -172,7 +176,7 @@ public class UNetClient
 
     private void ResendPacket(byte channelId, byte[] data)
     {
-        var writer = new LLNetworkWriter();
+        var writer = GetWriter();
         BuildPacketWithPayload(writer, channelId, data);
         Send(writer);
     }
@@ -181,7 +185,7 @@ public class UNetClient
     {
         for (var i = 0; i < 3; i++)
         {
-            var writer = new LLNetworkWriter();
+            var writer = GetWriter();
             BuildPacket(writer, 0, null);
             Send(writer);
         }
@@ -204,7 +208,19 @@ public class UNetClient
 
     public void Send(LLNetworkWriter writer)
     {
-        Send(writer.ToArray());
+        _server.Send(_remoteEndPoint, writer);
+    }
+
+    internal LLNetworkWriter GetWriter()
+    {
+        _writer.Reset();
+        return _writer;
+    }
+
+    internal LLNetworkWriter GetPayloadWriter()
+    {
+        _payloadWriter.Reset();
+        return _payloadWriter;
     }
 
     public void SendByChannel(byte[] data, byte channelId)
@@ -269,7 +285,7 @@ public class UNetClient
         _pingPacket.ExtDropRate = 0;// TODO
         _pingPacket.RemoteSessionId = _pingSessionId;
 
-        var writer = new LLNetworkWriter();
+        var writer = GetWriter();
         _pingPacket.Serialize(writer);
 
         var sentTimestamp = Stopwatch.GetTimestamp();
@@ -307,7 +323,7 @@ public class UNetClient
             Reason = reason
         };
 
-        var writer = new LLNetworkWriter();
+        var writer = GetWriter();
         packet.Serialize(writer);
         Send(writer);
     }

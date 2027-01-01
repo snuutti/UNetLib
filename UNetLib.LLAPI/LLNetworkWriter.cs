@@ -7,10 +7,18 @@ public class LLNetworkWriter
     private readonly MemoryStream _stream;
     private readonly BinaryWriter _writer;
 
+    public ReadOnlyMemory<byte> WrittenMemory => _stream.GetBuffer().AsMemory(0, (int) _stream.Length);
+
     public LLNetworkWriter()
     {
         _stream = new MemoryStream();
         _writer = new BinaryWriter(_stream);
+    }
+
+    public void Reset()
+    {
+        _stream.Position = 0;
+        _stream.SetLength(0);
     }
 
     public byte[] ToArray()

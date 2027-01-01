@@ -12,6 +12,10 @@ public class UNetServer
 
     private readonly ClientRegistry _clients;
 
+    private readonly LLNetworkReader _reader = new();
+
+    private readonly LLNetworkWriter _writer = new();
+
     private readonly PingPacket _pingPacket = new();
 
     private UdpClient? _udpClient;
@@ -103,16 +107,16 @@ public class UNetServer
             return;
         }
 
-        var reader = new LLNetworkReader(buffer);
-        var connectionId = reader.ReadUInt16();
+        _reader.SetBuffer(buffer);
+        var connectionId = _reader.ReadUInt16();
 
         if (connectionId == 0)
         {
-            HandleSystemPacket(reader, remoteEndPoint);
+            HandleSystemPacket(_reader, remoteEndPoint);
         }
         else
         {
-            HandleDataPacket(reader, connectionId, remoteEndPoint);
+            HandleDataPacket(_reader, connectionId, remoteEndPoint);
         }
     }
 
@@ -218,9 +222,9 @@ public class UNetServer
             Reason = reason
         };
 
-        var writer = new LLNetworkWriter();
-        disconnectPacket.Serialize(writer);
-        Send(request.RemoteEndPoint, writer.ToArray());
+        _writer.Reset();
+        disconnectPacket.Serialize(_writer);
+        Send(request.RemoteEndPoint, _writer);
     }
 
     public void Disconnect(UNetClient client, DisconnectPacket.DisconnectReason reason)
@@ -245,5 +249,10 @@ public class UNetServer
     public void Send(IPEndPoint remoteEndPoint, byte[] data)
     {
         _udpClient?.Send(data, data.Length, remoteEndPoint);
+    }
+
+    internal void Send(IPEndPoint remoteEndPoint, LLNetworkWriter writer)
+    {
+        _udpClient?.Send(writer.WrittenMemory.Span, remoteEndPoint);
     }
 }

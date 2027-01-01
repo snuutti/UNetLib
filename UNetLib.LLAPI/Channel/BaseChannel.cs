@@ -18,7 +18,7 @@ internal abstract class BaseChannel
 
     public virtual void Send(byte[] data)
     {
-        var writer = new LLNetworkWriter();
+        var writer = Client.GetWriter();
         Client.BuildPacket(writer, ChannelId, data);
         Client.Send(writer);
     }
