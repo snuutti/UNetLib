@@ -15,6 +15,7 @@ internal sealed class ReliableChannel : BaseChannel
         if (!Client.PacketAcks.ReceiveMessage(messageId))
         {
             SkipPayload(reader, payloadLength);
+            Client.SendAcks();
             return;
         }
 
