@@ -24,9 +24,13 @@ public class UNetClient
 
     private readonly PacketAcks _packetAcks;
 
+    private readonly PingPacket _pingPacket = new();
+
     private readonly Dictionary<ushort, (byte channelId, byte[] data)> _pendingReliableMessages = new();
 
     private readonly Dictionary<uint, long> _pendingPingTimes = new();
+
+    private readonly List<uint> _expiredPingIds = [];
 
     private ushort _nextPacketId;
 
@@ -115,7 +119,7 @@ public class UNetClient
             _currentRtt = (uint) Stopwatch.GetElapsedTime(sentTimestamp).TotalMilliseconds;
         }
 
-        SendPing(incomingPing);
+        SendPing(incomingPing.SentPingTime);
     }
 
     public uint GetCurrentRtt()
@@ -250,39 +254,40 @@ public class UNetClient
         writer.Write(payload);
     }
 
-    internal void SendPing(PingPacket? incomingPing = null)
+    internal void SendPing(uint ackPingTime = 0)
     {
-        var packet = new PingPacket
-        {
-            ConnectionId = 0,
-            RequestType = SystemPacket.SystemRequestType.Ping,
-            PacketId = NextPacketId(),
-            SessionId = _sessionId,
-            LocalConnectionId = _connectionId,
-            RemoteConnectionId = _remoteConnectionId,
-            SentPingTime = (uint) Environment.TickCount,
-            AckPingTime = incomingPing?.SentPingTime ?? 0,
-            LocalTimeCorrection = 0,// TODO
-            IntDropRate = 0,// TODO
-            ExtDropRate = 0,// TODO
-            RemoteSessionId = _pingSessionId
-        };
+        _pingPacket.ConnectionId = 0;
+        _pingPacket.RequestType = SystemPacket.SystemRequestType.Ping;
+        _pingPacket.PacketId = NextPacketId();
+        _pingPacket.SessionId = _sessionId;
+        _pingPacket.LocalConnectionId = _connectionId;
+        _pingPacket.RemoteConnectionId = _remoteConnectionId;
+        _pingPacket.SentPingTime = (uint) Environment.TickCount;
+        _pingPacket.AckPingTime = ackPingTime;
+        _pingPacket.LocalTimeCorrection = 0;// TODO
+        _pingPacket.IntDropRate = 0;// TODO
+        _pingPacket.ExtDropRate = 0;// TODO
+        _pingPacket.RemoteSessionId = _pingSessionId;
 
         var writer = new LLNetworkWriter();
-        packet.Serialize(writer);
+        _pingPacket.Serialize(writer);
 
         var sentTimestamp = Stopwatch.GetTimestamp();
-        var expiredPings = _pendingPingTimes
-            .Where(ping => Stopwatch.GetElapsedTime(ping.Value).TotalMilliseconds >= Config.DisconnectTimeout)
-            .Select(ping => ping.Key)
-            .ToArray();
+        _expiredPingIds.Clear();
+        foreach (var (pingId, timestamp) in _pendingPingTimes)
+        {
+            if (Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds >= Config.DisconnectTimeout)
+            {
+                _expiredPingIds.Add(pingId);
+            }
+        }
 
-        foreach (var expiredPing in expiredPings)
+        foreach (var expiredPing in _expiredPingIds)
         {
             _pendingPingTimes.Remove(expiredPing);
         }
 
-        _pendingPingTimes.TryAdd(packet.SentPingTime, sentTimestamp);
+        _pendingPingTimes.TryAdd(_pingPacket.SentPingTime, sentTimestamp);
         _lastPingSentTime = DateTime.UtcNow;
 
         Send(writer);

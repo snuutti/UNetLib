@@ -12,6 +12,8 @@ public class UNetServer
 
     private readonly ClientRegistry _clients;
 
+    private readonly PingPacket _pingPacket = new();
+
     private UdpClient? _udpClient;
 
     private IPEndPoint _remoteEndPoint = new(IPAddress.Any, 0);
@@ -142,9 +144,8 @@ public class UNetServer
                 break;
 
             case SystemPacket.SystemRequestType.Ping:
-                var pingPacket = new PingPacket();
-                pingPacket.Deserialize(reader);
-                client.ProcessPing(pingPacket);
+                _pingPacket.Deserialize(reader);
+                client.ProcessPing(_pingPacket);
                 break;
         }
     }
